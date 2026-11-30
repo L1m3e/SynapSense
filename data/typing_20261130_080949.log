@@ -1,0 +1,4 @@
+   14.2s  STATE,1047082,MONITORING,SUSPECT,score=68,conf=68,event=1,dur=1
+   18.9s  STATE,1051807,SUSPECT,MONITORING,score=0,conf=0,event=1,dur=0
+   99.3s  STATE,1132258,MONITORING,SUSPECT,score=68,conf=68,event=1,dur=1
+  105.3s  STATE,1138164,SUSPECT,MONITORING,score=2,conf=0,event=1,dur=0
