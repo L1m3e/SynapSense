@@ -1,0 +1,6 @@
+    0.5s  BLE,WARNING 6.3Hz
+    0.5s  STATE,2050024,SUSPECT,PRE-ALERT,score=100,conf=100,event=0,dur=4
+    5.3s  BLE,ALERT #1 100% 9s
+    5.3s  STATE,2054760,PRE-ALERT,ALERT,score=100,conf=100,event=1,dur=9
+   31.3s  BLE,END #1 36s
+   31.3s  STATE,2080807,ALERT,RECOVERY,score=0,conf=98,event=1,dur=36

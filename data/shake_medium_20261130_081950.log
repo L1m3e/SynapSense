@@ -1,0 +1,7 @@
+    2.0s  STATE,1636214,MONITORING,SUSPECT,score=90,conf=90,event=2,dur=1
+    4.3s  BLE,WARNING 4.9Hz
+    4.3s  STATE,1638583,SUSPECT,PRE-ALERT,score=100,conf=96,event=2,dur=4
+    9.1s  BLE,ALERT #3 98% 9s
+    9.1s  STATE,1643304,PRE-ALERT,ALERT,score=100,conf=98,event=3,dur=9
+   29.2s  BLE,END #3 30s
+   29.2s  STATE,1663426,ALERT,RECOVERY,score=0,conf=97,event=3,dur=30

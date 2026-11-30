@@ -1,0 +1,7 @@
+   10.2s  STATE,1179582,MONITORING,SUSPECT,score=100,conf=100,event=1,dur=1
+   12.5s  BLE,WARNING 2.8Hz
+   12.5s  STATE,1181948,SUSPECT,PRE-ALERT,score=98,conf=97,event=1,dur=4
+   16.1s  BLE,CANCELLED
+   16.1s  STATE,1185489,PRE-ALERT,MONITORING,score=0,conf=0,event=1,dur=0
+   48.0s  STATE,1217435,MONITORING,SUSPECT,score=84,conf=84,event=1,dur=1
+   50.4s  STATE,1219804,SUSPECT,MONITORING,score=0,conf=0,event=1,dur=0
