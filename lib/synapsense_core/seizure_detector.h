@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "features.h"
+#include "movement_features.h"
 
 namespace synapsense {
 

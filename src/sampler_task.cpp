@@ -7,6 +7,8 @@
 #include "console.h"
 #include "detector_config.h"
 #include "imu_lsm6ds3.h"
+#include "idle_policy.h"
+#include "power_manager.h"
 #include "tasks.h"
 
 namespace app {
@@ -44,8 +46,48 @@ void samplerTask() {
     uint8_t consecutiveFailures = 0;
     uint32_t rateWindowStart = millis();
     uint32_t rateWindowCount = 0;
+    synapsense::IdleMotionTracker motion;
 
     while (true) {
+        if (power::requested.load()) {
+            // Single I2C owner: no other thread changes sensor registers.
+            power::samplerParked = true;
+            // First park the consumer. A cancelled request must never let it
+            // process a window while the sensor changes scale or stops.
+            while (!power::processingParked && power::requested) {
+                stats.samplerBeats = stats.samplerBeats + 1;
+                rtos::ThisThread::sleep_for(std::chrono::milliseconds(10));
+            }
+            if (!power::requested) {
+                power::samplerParked = false;
+                continue;
+            }
+            dataReadyPin.rise(nullptr);
+            const bool armed = imu.armMotionWake(kWakeThreshold);
+            imu.endBus();
+            power::samplerFailed = !armed;
+            power::samplerArmed = armed;
+            while (power::requested.load()) {
+                stats.samplerBeats = stats.samplerBeats + 1;
+                rtos::ThisThread::sleep_for(std::chrono::milliseconds(20));
+            }
+            // A late USB/phone connection, motion, or failed register write
+            // aborted preparation. Restore sampling and drop the discontinuity.
+            power::samplerArmed = false;
+            power::samplerFailed = false;
+            sampleStore.clear();
+            while (dataReady.try_acquire()) {}
+            handledCount = dataReadyCount;
+            dataReadyPin.rise(&onDataReady);
+            imuFault = !imu.begin();
+            consecutiveFailures = 0;
+            motion = synapsense::IdleMotionTracker();
+            power::lastMotionMs = millis();
+            rateWindowStart = millis();
+            rateWindowCount = 0;
+            power::samplerParked = false;
+            continue;
+        }
         bool sampleOk = false;
         if (dataReady.try_acquire_for(kDataReadyTimeout)) {
             const uint32_t startUs = micros();
@@ -60,6 +102,10 @@ void samplerTask() {
             synapsense::RawSample sample;
             sampleOk = imu.read(sample);
             if (sampleOk) {
+                const uint32_t sampleMs = millis();
+                motion.observe(sample, sampleMs, kIdleAccelLimitG, kIdleGyroLimitDps);
+                power::lastMotionMs = motion.lastMotionMs();
+                power::lastSampleMs = sampleMs;
                 const uint32_t total = sampleStore.push(sample);
                 stats.samples = total;
                 if (total % synapsense::config::kHopSamples == 0) {
@@ -92,6 +138,8 @@ void samplerTask() {
             consecutiveFailures = 0;
             stats.imuRecoveries = stats.imuRecoveries + 1;
             imu.begin();
+            motion = synapsense::IdleMotionTracker();
+            power::lastMotionMs = millis();
             rateWindowStart = millis();
             rateWindowCount = 0;
         }

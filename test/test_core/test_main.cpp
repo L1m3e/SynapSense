@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fft.h"
+#include "idle_policy.h"
 #include "offline_pipeline.h"
 #include "signal_synth.h"
 
@@ -299,8 +300,152 @@ void test_sensor_fault_is_its_own_state() {
     TEST_ASSERT_EQUAL_UINT8(0, out.eventId);
 }
 
+// Idle policy uses simulated time, including the 49-day millis() rollover.
+void test_sleep_requires_quiet_and_permission_for_full_timeout() {
+    IdleGate gate;
+    TEST_ASSERT_FALSE(gate.update(100, true, 100, 100, 30000));
+    TEST_ASSERT_FALSE(gate.update(30099, true, 100, 30099, 30000));
+    TEST_ASSERT_TRUE(gate.update(30100, true, 100, 30100, 30000));
+    // A movement between alert-task polls must restart the motion timeout.
+    TEST_ASSERT_FALSE(gate.update(30200, true, 30150, 30200, 30000));
+    TEST_ASSERT_TRUE(gate.update(60150, true, 30150, 60150, 30000));
+}
+
+void test_usb_connection_fault_or_event_inhibitor_restarts_idle_time() {
+    IdleGate gate;
+    gate.update(0, true, 0, 0, 30000);
+    // allowed=false represents each veto (USB, BLE, active detector state, fault, disabled).
+    TEST_ASSERT_FALSE(gate.update(30000, false, 0, 30000, 30000));
+    TEST_ASSERT_FALSE(gate.update(30001, true, 0, 30001, 30000));
+    TEST_ASSERT_FALSE(gate.update(59999, true, 0, 59999, 30000));
+    TEST_ASSERT_TRUE(gate.update(60000, true, 0, 60000, 30000));
+}
+
+void test_missing_samples_prevent_sleep_even_if_motion_timestamp_is_old() {
+    IdleGate gate;
+    gate.update(0, true, 0, 0, 30000);
+    TEST_ASSERT_FALSE(gate.update(30000, true, 0, 29000, 30000));
+    TEST_ASSERT_FALSE(gate.update(31000, true, 0, 31000, 30000));
+    TEST_ASSERT_TRUE(gate.update(60000, true, 0, 60000, 30000));
+}
+
+void test_idle_gate_survives_millis_rollover_and_cancel() {
+    IdleGate gate;
+    const uint32_t start = UINT32_MAX - 15000;
+    gate.update(start, true, start, start, 30000);
+    const uint32_t end = start + 30000;
+    TEST_ASSERT_TRUE(gate.update(end, true, start, end, 30000));
+    gate.reset(end);
+    TEST_ASSERT_FALSE(gate.update(end + 1, true, start, end + 1, 30000));
+}
+
+void test_motion_tracker_ignores_constant_gravity_in_any_orientation() {
+    for (int axis = 0; axis < 3; ++axis) {
+        IdleMotionTracker tracker;
+        RawSample s{};
+        s.accel[axis] = static_cast<int16_t>(1.0f / config::kAccelGPerLsb);
+        for (uint32_t t = 100; t <= 40000; t += 19) tracker.observe(s, t, 0.04f, 8.0f);
+        TEST_ASSERT_EQUAL_UINT32(100, tracker.lastMotionMs());
+    }
+}
+
+void test_small_motion_and_rotation_keep_board_awake() {
+    IdleMotionTracker tracker;
+    RawSample s{};
+    s.accel[2] = 2049;
+    tracker.observe(s, 100, 0.04f, 8.0f);
+    s.accel[0] = 110;  // ~54 mg, far below the event classifier threshold
+    tracker.observe(s, 119, 0.04f, 8.0f);
+    TEST_ASSERT_EQUAL_UINT32(119, tracker.lastMotionMs());
+    s.accel[0] = 0;
+    s.gyro[0] = 130;  // 9.1 dps
+    tracker.observe(s, 138, 0.04f, 8.0f);
+    TEST_ASSERT_EQUAL_UINT32(138, tracker.lastMotionMs());
+}
+
+void test_sample_gap_restarts_motion_timer() {
+    IdleMotionTracker tracker;
+    RawSample s{};
+    s.accel[2] = 2049;
+    tracker.observe(s, 100, 0.04f, 8.0f);
+    tracker.observe(s, 401, 0.04f, 8.0f);
+    TEST_ASSERT_EQUAL_UINT32(401, tracker.lastMotionMs());
+}
+
+void test_ring_clear_requires_an_entire_new_window() {
+    static SampleRing ring;
+    static RawSample window[SampleRing::kCapacity];
+    RawSample s{};
+    for (size_t i = 0; i < SampleRing::kCapacity; ++i) ring.push(s);
+    TEST_ASSERT_TRUE(ring.copyLatest(window));
+    ring.clear();
+    TEST_ASSERT_EQUAL_UINT32(0, ring.totalCount());
+    s.accel[0] = 123;
+    for (size_t i = 0; i < SampleRing::kCapacity - 1; ++i) ring.push(s);
+    TEST_ASSERT_FALSE(ring.copyLatest(window));
+    ring.push(s);
+    TEST_ASSERT_TRUE(ring.copyLatest(window));
+    TEST_ASSERT_EQUAL_INT16(123, window[0].accel[0]);
+    TEST_ASSERT_EQUAL_INT16(123, window[SampleRing::kCapacity - 1].accel[0]);
+}
+
+void test_active_detector_states_always_block_sleep() {
+    const DetectorState blocked[] = {DetectorState::Suspect, DetectorState::PreAlert,
+                                    DetectorState::Alert, DetectorState::Recovery, DetectorState::Fault};
+    for (DetectorState state : blocked) {
+        TEST_ASSERT_FALSE(detectorAllowsIdleSleep(state, false, false));
+        TEST_ASSERT_FALSE(detectorAllowsIdleSleep(state, true, false));
+        TEST_ASSERT_FALSE(detectorAllowsIdleSleep(state, true, true));
+    }
+    TEST_ASSERT_TRUE(detectorAllowsIdleSleep(DetectorState::Monitoring, true, false));
+    TEST_ASSERT_FALSE(detectorAllowsIdleSleep(DetectorState::Monitoring, true, true));
+    TEST_ASSERT_TRUE(detectorAllowsIdleSleep(DetectorState::Monitoring, false, true));
+}
+
+void test_completed_unacknowledged_alert_can_sleep_after_recovery_and_idle_delay() {
+    // Reproduce: connected demo triggers ALERT, phone disconnects, wearer rests,
+    // no acknowledgement is sent. Completed event must not block sleep forever.
+    const Trace trace = run({{synth::rest(), 10.0f}, {synth::shaking(), 20.0f}, {synth::rest(), 100.0f}});
+    TEST_ASSERT_TRUE(trace.reached(DetectorState::Alert));
+    IdleGate gate;
+    bool pending = false;
+    bool canSleep = false;
+    bool sawRecovery = false;
+    uint32_t monitoringMs = 0;
+    uint32_t lastMotion = 0;
+    for (size_t i = 0; i < trace.states.size(); ++i) {
+        const DetectorState state = trace.states[i];
+        const uint32_t now = static_cast<uint32_t>(trace.times[i] * 1000);
+        if (state == DetectorState::Alert) pending = true;
+        if (state == DetectorState::Recovery) sawRecovery = true;
+        if (now < 30000) lastMotion = now;
+        const bool disconnected = pending;
+        const bool allowed = disconnected && detectorAllowsIdleSleep(state, pending, false);
+        const bool result = gate.update(now, allowed, lastMotion, now, 30000);
+        if (sawRecovery && state == DetectorState::Monitoring && monitoringMs == 0) monitoringMs = now;
+        if (result) {
+            TEST_ASSERT_TRUE(pending);
+            TEST_ASSERT_EQUAL(DetectorState::Monitoring, state);
+            TEST_ASSERT_TRUE(sawRecovery);
+            TEST_ASSERT_TRUE(now + 1300 >= monitoringMs + 30000);  // hop-sized observation interval
+            canSleep = true;
+        }
+    }
+    TEST_ASSERT_TRUE(canSleep);
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_active_detector_states_always_block_sleep);
+    RUN_TEST(test_completed_unacknowledged_alert_can_sleep_after_recovery_and_idle_delay);
+    RUN_TEST(test_sleep_requires_quiet_and_permission_for_full_timeout);
+    RUN_TEST(test_usb_connection_fault_or_event_inhibitor_restarts_idle_time);
+    RUN_TEST(test_missing_samples_prevent_sleep_even_if_motion_timestamp_is_old);
+    RUN_TEST(test_idle_gate_survives_millis_rollover_and_cancel);
+    RUN_TEST(test_motion_tracker_ignores_constant_gravity_in_any_orientation);
+    RUN_TEST(test_small_motion_and_rotation_keep_board_awake);
+    RUN_TEST(test_sample_gap_restarts_motion_timer);
+    RUN_TEST(test_ring_clear_requires_an_entire_new_window);
     RUN_TEST(test_fft_matches_direct_dft);
     RUN_TEST(test_fft_sine_lands_in_its_bin);
     RUN_TEST(test_ring_returns_latest_window_oldest_first);

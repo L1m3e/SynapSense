@@ -23,6 +23,7 @@
 #include "app_shared.h"
 #include "console.h"
 #include "tasks.h"
+#include "power_manager.h"
 #include "watchdog.h"
 
 namespace {
@@ -69,6 +70,12 @@ bool allTasksAlive(uint32_t now) {
 void printStatus() {
     const app::Stats &s = app::stats;
     const app::Latest latest = app::readLatest();
+    const uint32_t lastMotion = power::lastMotionMs;
+    console::print("power: autoSleep=%d usb=%d pendingEvent=%d requireAck=%d quietMs=%lu idleTimeoutMs=%lu\n",
+                   power::enabled ? 1 : 0, power::usbPresent() ? 1 : 0, power::pendingEvent ? 1 : 0,
+                   app::kRequireEventAcknowledgementBeforeSleep ? 1 : 0,
+                   static_cast<unsigned long>(millis() - lastMotion),
+                   static_cast<unsigned long>(app::kIdleSleepMs));
     console::print("--- SynapSense status, uptime %lu s%s ---\n", static_cast<unsigned long>(millis() / 1000),
                    watchdog::wasResetByWatchdog() ? " (last reset: WATCHDOG)" : "");
     console::print("state=%s score=%u events=%u imuFault=%d\n", synapsense::stateName(latest.output.state),
