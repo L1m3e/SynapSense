@@ -25,6 +25,9 @@ public:
 
     bool isFull() const { return totalCount_ >= kCapacity; }
 
+    // Invalidate old data without allocating a second 3 KB buffer on the stack.
+    void clear() { writeIndex_ = 0; totalCount_ = 0; }
+
     // Copies the last kCapacity samples, oldest first, into `out`.
     // Returns false until the buffer has filled once.
     bool copyLatest(RawSample *out) const {

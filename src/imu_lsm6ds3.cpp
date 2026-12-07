@@ -113,6 +113,37 @@ bool ImuLsm6ds3::writeRegister(uint8_t reg, uint8_t value) {
     return bus.endTransmission() == 0;
 }
 
+bool ImuLsm6ds3::armMotionWake(uint8_t threshold) {
+    if (threshold == 0 || threshold > 63) return false;
+    // AN5130 section 5.3: remove sample interrupts before changing the scale.
+    if (!writeRegister(REG_INT1_CTRL, 0) || !writeRegister(0x5E, 0) ||
+        !writeRegister(REG_CTRL2_G, 0) || !writeRegister(REG_CTRL6_C, 0x10) ||
+        !writeRegister(REG_CTRL1_XL, 0x10) ||  // 12.5 Hz, +/-2 g
+        !writeRegister(0x5C, 0) ||           // WAKE_UP_DUR: one sample
+        !writeRegister(0x5B, threshold) ||   // WAKE_UP_THS
+        !writeRegister(0x58, 0x80)) return false;  // slope, basic interrupts, no latch yet
+    // Allow >2 sample periods for the scale/filter change, then discard only
+    // the initial spurious interrupt. After routing, never clear the latch.
+    delay(250);
+    uint8_t source = 0;
+    if (!readRegisters(0x1B, &source, 1) || (source & 0x08) != 0 ||
+        !writeRegister(0x58, 0x81) ||
+        !writeRegister(0x5E, 0x20)) return false;  // LIR; MD1_CFG.INT1_WU
+    // Read back critical settings. On failure the caller restores full sampling.
+    const uint8_t regs[] = {REG_INT1_CTRL, REG_CTRL1_XL, REG_CTRL2_G, 0x58, 0x5B, 0x5E};
+    const uint8_t expected[] = {0, 0x10, 0, 0x81, threshold, 0x20};
+    for (size_t i = 0; i < sizeof(regs); ++i) {
+        uint8_t value = 0;
+        if (!readRegisters(regs[i], &value, 1) || value != expected[i]) return false;
+    }
+    return true;
+}
+
+void ImuLsm6ds3::endBus() {
+    bus.end();  // complete/free I2C before System OFF (no outstanding EasyDMA)
+    busStarted_ = false;
+}
+
 // Burst read: send the start register, repeated start, then read `len` bytes.
 bool ImuLsm6ds3::readRegisters(uint8_t startReg, uint8_t *buffer, size_t len) {
     bus.beginTransmission(kI2cAddress);

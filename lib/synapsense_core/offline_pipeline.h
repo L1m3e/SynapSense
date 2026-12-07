@@ -1,6 +1,6 @@
 #pragma once
 
-#include "features.h"
+#include "movement_features.h"
 #include "sample_ring.h"
 #include "seizure_detector.h"
 

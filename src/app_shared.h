@@ -9,7 +9,7 @@
 
 #include "mbed.h"
 
-#include "features.h"
+#include "movement_features.h"
 #include "sample_ring.h"
 #include "seizure_detector.h"
 
@@ -25,6 +25,7 @@ public:
     uint32_t push(const synapsense::RawSample &sample);
     // Copies the newest full window, oldest sample first. False until it has filled once.
     bool copyLatest(synapsense::RawSample *out, uint32_t &totalCount);
+    void clear();  // discard a window spanning an aborted sleep preparation
 
 private:
     rtos::Mutex mutex_;

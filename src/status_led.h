@@ -34,6 +34,7 @@ class StatusLed {
 public:
     StatusLed();
     void show(const LedPattern &pattern);
+    void off();
 
 private:
     void nextStep();  // runs in interrupt context

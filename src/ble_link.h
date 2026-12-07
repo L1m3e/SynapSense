@@ -12,6 +12,7 @@ public:
     bool begin();
     void poll();
     bool connected();
+    bool endIfDisconnected();  // true: stopped; next start is a full MCU restart
 
     // Updates the alert text; subscribed phones receive it as a notification.
     void setAlertText(const char *text);

@@ -47,6 +47,17 @@ void BleLink::poll() {
     BLE.poll();
 }
 
+bool BleLink::endIfDisconnected() {
+    BLE.stopAdvertise();
+    BLE.poll();
+    if (BLE.connected()) {
+        BLE.advertise();
+        return false;
+    }
+    BLE.end();
+    return true;
+}
+
 bool BleLink::connected() {
     return BLE.connected();
 }

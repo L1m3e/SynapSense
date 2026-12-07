@@ -36,6 +36,12 @@ void publishLatest(const Latest &latest) {
     latestMutex.unlock();
 }
 
+void SampleStore::clear() {
+    mutex_.lock();
+    ring_.clear();
+    mutex_.unlock();
+}
+
 Latest readLatest() {
     latestMutex.lock();
     const Latest copy = latestResult;
