@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "mbed.h"
+#include "power_manager.h"
 
 namespace console {
 
@@ -52,6 +53,8 @@ void pollCommands() {
             case 's': statusRequested = true; break;
             case 'e': snapshotRequested = true; break;
             case 'W': hangRequested = true; break;
+            case 'p': power::enabled = false; break;
+            case 'P': power::enabled = true; break;
             default: break;
         }
     }

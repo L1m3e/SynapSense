@@ -8,6 +8,7 @@
 #include "app_shared.h"
 #include "console.h"
 #include "detector_config.h"
+#include "power_manager.h"
 #include "tasks.h"
 
 namespace app {
@@ -78,9 +79,19 @@ void processingTask() {
     uint32_t lastTotal = 0;
 
     while (true) {
+        if (power::requested.load()) {
+            power::processingParked = true;
+            while (power::requested.load() || power::samplerParked.load()) {
+                stats.processingBeats = stats.processingBeats + 1;
+                rtos::ThisThread::sleep_for(std::chrono::milliseconds(20));
+            }
+            lastTotal = 0;
+            power::processingParked = false;
+        }
         // Sleep until the sampler has collected another hop. No hop for several
         // seconds means the sensor has stopped delivering data.
         const bool signaled = hopReady.try_acquire_for(kHopTimeout);
+        if (power::requested.load()) continue;  // intentional pause is not a sensor fault
         const bool fault = !signaled || imuFault;
 
         Latest latest = {};
@@ -105,6 +116,10 @@ void processingTask() {
         }
         latest.output = detector.update(latest.features, fault);
         const DetectorOutput &out = latest.output;
+        if (out.stateChanged && out.state == DetectorState::Alert &&
+            out.previousState != DetectorState::Recovery) {
+            power::pendingEvent = true;
+        }
 
         if (!fault) {
             const uint32_t elapsedUs = micros() - startUs;
@@ -114,6 +129,7 @@ void processingTask() {
             }
         }
         publishLatest(latest);
+        power::lastResultMs = millis();
 
         if (out.stateChanged) {
             // Keep the data that confirmed a new alert, for later inspection.

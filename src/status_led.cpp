@@ -45,9 +45,19 @@ void StatusLed::show(const LedPattern &pattern) {
 }
 
 void StatusLed::nextStep() {
+    if (pattern_ == nullptr) return;
     const LedStep &step = pattern_->steps[stepIndex_];
     red_ = (step.leds & kLedRed) ? !kLedActiveLow : kLedActiveLow;
     blue_ = (step.leds & kLedBlue) ? !kLedActiveLow : kLedActiveLow;
     stepIndex_ = static_cast<uint8_t>((stepIndex_ + 1) % pattern_->stepCount);
     timer_.attach(mbed::callback(this, &StatusLed::nextStep), std::chrono::milliseconds(step.milliseconds));
+}
+
+void StatusLed::off() {
+    core_util_critical_section_enter();
+    timer_.detach();
+    pattern_ = nullptr;
+    red_ = kLedActiveLow;
+    blue_ = kLedActiveLow;
+    core_util_critical_section_exit();
 }

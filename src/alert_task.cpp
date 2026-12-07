@@ -9,6 +9,8 @@
 #include "battery.h"
 #include "ble_link.h"
 #include "console.h"
+#include "idle_policy.h"
+#include "power_manager.h"
 #include "status_led.h"
 #include "tasks.h"
 
@@ -107,6 +109,8 @@ void alertTask() {
     bool connected = false;
     uint32_t revertTextAtMs = 0;      // 0 = nothing scheduled
     uint32_t nextBatteryMs = 0;
+    synapsense::IdleGate idleGate;
+    uint32_t preparingSinceMs = 0;
 
     while (true) {
         // Consumer side of the queue: sleeps until the detector reports a
@@ -136,6 +140,7 @@ void alertTask() {
             connected = ble.connected();
             stats.bleConnected = connected;
             if (ble.takeAcknowledge()) {
+                power::pendingEvent = false;  // explicit phone acknowledgement, even after Recovery
                 acknowledgeRequested = true;  // handled by the processing thread
             }
             if (revertTextAtMs != 0 && static_cast<int32_t>(now - revertTextAtMs) >= 0) {
@@ -162,6 +167,50 @@ void alertTask() {
             stats.alertBusyMaxUs = busyUs;
         }
         stats.alertBeats = stats.alertBeats + 1;
+
+        const Latest latest = readLatest();
+        // Read timestamps BEFORE the clock, so a preempting sampler cannot
+        // make a fresh timestamp look 2^32 ms old through unsigned subtraction.
+        const uint32_t lastMotion = power::lastMotionMs;
+        const uint32_t lastSample = power::lastSampleMs;
+        const uint32_t lastResult = power::lastResultMs;
+        const uint32_t powerNow = millis();
+        const bool allowed = power::enabled && stats.bleReady && !connected && !power::usbPresent() &&
+                             !imuFault && stats.hops > 0 &&
+                             (power::requested || powerNow - lastResult < kProcessingStaleMs) &&
+                             synapsense::detectorAllowsIdleSleep(latest.output.state, power::pendingEvent,
+                                                               kRequireEventAcknowledgementBeforeSleep);
+        if (power::requested.load()) {
+            // Freshness is intentionally not tested here: sampler has stopped.
+            // Both acknowledgements ensure no detector result is still in flight.
+            if (!allowed || power::samplerFailed ||
+                (power::samplerArmed && power::motionWakeAsserted()) ||
+                powerNow - preparingSinceMs > kSleepPrepareTimeoutMs) {
+                power::requested = false;
+                idleGate.reset(powerNow);
+                console::print("POWER: sleep cancelled, restoring sampling\n");
+            } else if (power::samplerArmed && power::processingParked) {
+                // Re-read after parking, not a stale pre-transition decision.
+                if (!synapsense::detectorAllowsIdleSleep(readLatest().output.state, power::pendingEvent,
+                                                       kRequireEventAcknowledgementBeforeSleep)) {
+                    power::requested = false;
+                    idleGate.reset(powerNow);
+                    continue;
+                }
+                if (!ble.endIfDisconnected()) {
+                    power::requested = false;
+                    idleGate.reset(powerNow);
+                    continue;
+                }
+                led.off();
+                power::systemOff();
+            }
+        } else if (!power::samplerParked && !power::processingParked &&
+                   idleGate.update(powerNow, allowed, lastMotion, lastSample, kIdleSleepMs)) {
+            preparingSinceMs = powerNow;
+            power::requested = true;
+            hopReady.release();  // park processing promptly instead of waiting for its 3 s timeout
+        }
     }
 }
 

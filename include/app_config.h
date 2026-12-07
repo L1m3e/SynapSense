@@ -33,6 +33,16 @@ constexpr std::chrono::milliseconds kHopTimeout{3000};       // no new window fo
 constexpr std::chrono::milliseconds kAlertLoopPeriod{100};
 constexpr uint32_t kBatteryPeriodMs = 30000;
 
+// ---- Disconnected, motionless battery operation -----------------------------
+constexpr bool kAutoSleepEnabled = true;
+// Default: completed alerts do not require a phone acknowledgement to sleep.
+constexpr bool kRequireEventAcknowledgementBeforeSleep = false;
+constexpr uint32_t kIdleSleepMs = 30000;   // continuous quiet AND no inhibitors
+constexpr float kIdleAccelLimitG = 0.04f; // per-axis change relative to slow gravity estimate
+constexpr float kIdleGyroLimitDps = 8.0f;
+constexpr uint8_t kWakeThreshold = 2;     // +/-2 g / 64: 2 = 62.5 mg slope threshold
+constexpr uint32_t kSleepPrepareTimeoutMs = 4000;
+
 // ---- Supervisor / watchdog --------------------------------------------------
 constexpr uint32_t kWatchdogTimeoutS = 8;
 constexpr uint32_t kSupervisorPeriodMs = 500;

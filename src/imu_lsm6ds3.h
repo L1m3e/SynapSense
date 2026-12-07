@@ -16,6 +16,11 @@ public:
     // Reads one synchronized gyro + accel sample (a single 12-byte burst).
     bool read(synapsense::RawSample &out);
 
+    // Stops gyro and DRDY; 12.5 Hz +/-2 g accel with latched wake-up on INT1.
+    // Only the sampler owns this driver and may call these functions.
+    bool armMotionWake(uint8_t threshold);
+    void endBus();
+
     uint8_t whoAmI() const { return whoAmI_; }
 
 private:
