@@ -16,7 +16,7 @@ namespace app {
 // task, the higher its priority.
 //   sampler     every 19 ms   (one IMU sample)        -> highest
 //   alert       every 100 ms  (BLE housekeeping, LED) -> middle
-//   processing  every 1.23 s  (FFT + classifier)      -> lowest
+//   processing  every 1.19 s  (FFT + classifier)      -> lowest
 constexpr osPriority_t kSamplerPriority = osPriorityHigh;
 constexpr osPriority_t kAlertPriority = osPriorityNormal;
 constexpr osPriority_t kProcessingPriority = osPriorityBelowNormal;

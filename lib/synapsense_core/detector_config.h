@@ -14,13 +14,19 @@ namespace synapsense {
 namespace config {
 
 // ---- Sampling and windowing -------------------------------------------------
-// Convulsive movement is below ~10 Hz, so 52 Hz (an ODR the IMU offers natively)
+// Convulsive movement is below ~10 Hz, so the IMU's 52 Hz output data rate
 // satisfies Nyquist with margin while keeping power and CPU load low.
-constexpr float kSampleRateHz = 52.0f;
-constexpr size_t kWindowSamples = 256;  // 4.9 s analysis window; must be a power of two
-constexpr size_t kHopSamples = 64;      // a new window every 1.23 s (75 % overlap)
+//
+// 52 Hz is only the nominal rate. The sensor on our board delivers about 54
+// samples per second: 53.9 Hz in the status printout, 54.1 Hz in the recordings
+// in data/. Every frequency and duration in the firmware is derived from this
+// constant, so it holds the measured rate. Another board's sensor may differ by
+// a few percent; the serial command `s` prints the rate it measures.
+constexpr float kSampleRateHz = 53.9f;
+constexpr size_t kWindowSamples = 256;  // 4.75 s analysis window; must be a power of two
+constexpr size_t kHopSamples = 64;      // a new window every 1.19 s (75 % overlap)
 constexpr float kHopSeconds = kHopSamples / kSampleRateHz;
-constexpr float kBinHz = kSampleRateHz / kWindowSamples;  // 0.2 Hz per FFT bin
+constexpr float kBinHz = kSampleRateHz / kWindowSamples;  // 0.21 Hz per FFT bin
 
 // ---- Sensor scaling (must match the IMU full-scale settings) ----------------
 constexpr float kAccelGPerLsb = 0.488e-3f;  // +/-16 g: vigorous shaking clipped at +/-8 g
@@ -28,11 +34,15 @@ constexpr float kGyroDpsPerLsb = 70.0e-3f;  // +/-2000 dps
 constexpr int16_t kSaturationCounts = 32700;
 
 // ---- Frequency bands --------------------------------------------------------
+// The limits fall on FFT bins 13-39 (clonic) and 40-98 (tonic), the bins the
+// thresholds below were tuned with. They depend on kSampleRateHz: after changing
+// either, replay the recordings with tools/analyze.py. The lower clonic limit is
+// the sensitive one, because clapping (about 2.5 Hz) lies just beneath it.
 constexpr float kAcMinHz = 0.4f;           // below this is posture drift, not movement
-constexpr float kClonicBandLowHz = 2.5f;   // rhythmic jerking of the clonic phase
-constexpr float kClonicBandHighHz = 8.0f;
-constexpr float kTonicBandLowHz = 8.0f;    // fine tremor of a stiffened limb
-constexpr float kTonicBandHighHz = 20.0f;
+constexpr float kClonicBandLowHz = 2.6f;   // rhythmic jerking of the clonic phase
+constexpr float kClonicBandHighHz = 8.3f;
+constexpr float kTonicBandLowHz = 8.3f;    // fine tremor of a stiffened limb
+constexpr float kTonicBandHighHz = 20.7f;
 constexpr size_t kPeakHalfWidthBins = 2;   // main-lobe half width of the Hann window
 
 // ---- Window score: each feature ramps from 0 at "lo" to 1 at "hi" -----------

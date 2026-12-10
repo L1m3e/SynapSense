@@ -8,7 +8,7 @@
 
 namespace synapsense {
 
-// Everything the detector knows about one 4.9 s window.
+// Everything the detector knows about one 4.75 s window.
 struct WindowFeatures {
     // Time domain
     float accelRmsG;         // RMS of all movement, gravity removed
