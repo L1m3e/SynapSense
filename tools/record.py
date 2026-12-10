@@ -18,7 +18,7 @@ import time
 
 import serial
 
-SAMPLE_RATE_HZ = 52.0
+SAMPLE_RATE_HZ = 53.9  # measured rate of our board's sensor (52 Hz nominal); only for the printed duration
 BAUD = 115200
 
 

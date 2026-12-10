@@ -62,13 +62,13 @@ the following have been true for 30 seconds without interruption:
 In deep sleep the processor, Bluetooth, the LED and the gyroscope are off.
 Only the accelerometer keeps running, at 12.5 Hz, and raises an interrupt when
 the acceleration changes by about 0.06 g. That interrupt, or plugging in USB,
-restarts the processor; the firmware then boots normally, with 52 Hz sampling
-and Bluetooth advertising.
+restarts the processor; the firmware then boots normally, with full-rate
+sampling and Bluetooth advertising.
 
 What this means in practice:
 
 - **Nothing is analysed during sleep.** The first movement of a seizure wakes
-  the device, but the detector starts from an empty data window (4.9 s to fill)
+  the device, but the detector starts from an empty data window (4.75 s to fill)
   after the restart, so an alert comes later than the 10–12 s it takes when the
   device is awake. The extra time has not been measured.
 - **Waking up is a restart.** Event numbers begin again at #1, the stored data
@@ -102,7 +102,7 @@ confirmed.
 ## How it works
 
 ```
-IMU data-ready interrupt (52 Hz)
+IMU data-ready interrupt (52 Hz nominal, about 54 Hz measured)
       | semaphore
 [sampler thread] --mutex-protected 256-sample window--> [processing thread]
    highest priority                                          | mail queue
@@ -116,18 +116,20 @@ IMU data-ready interrupt (52 Hz)
 1. **Acquire** (`src/imu_lsm6ds3.cpp`, `src/sampler_task.cpp`). The LSM6DS3TR-C
    is configured over I2C for 52 Hz, ±16 g, ±2000 dps, low-power mode. It
    raises an interrupt per sample; the sampler thread reads the 12-byte sample
-   and stores it in a rolling 4.9 s window.
-2. **Features** (`lib/synapsense_core/features.cpp`). Every 1.23 s the newest
+   and stores it in a rolling window of 256 samples (4.75 s). The sensor on our
+   board really delivers about 54 samples per second, so the firmware calculates
+   with the measured 53.9 Hz (`kSampleRateHz`), not the nominal 52 Hz.
+2. **Features** (`lib/synapsense_core/features.cpp`). Every 1.19 s the newest
    window is analysed: gravity and gyro offset are removed, a Hann window and
    an FFT give the power spectrum of each axis, and from it the energy in the
-   2.5–8 Hz "clonic" band, the share of movement in that band, rhythmicity,
+   2.6–8.3 Hz "clonic" band, the share of movement in that band, rhythmicity,
    continuity, and the same for the gyroscope.
 3. **Classify** (`lib/synapsense_core/seizure_detector.cpp`). Each feature is
    mapped to 0–1; the window score is the weakest one (all must agree). A
    state machine then requires persistence:
    `MONITORING → SUSPECT → PRE-ALERT → ALERT → RECOVERY`, with hysteresis
    (trigger 60, reset 30), a cancel period, and a cool-down so one event gives
-   one alert. Stiffening tremor (8–20 Hz) seen just before the jerking raises
+   one alert. Stiffening tremor (8.3–20.7 Hz) seen just before the jerking raises
    the confidence (tonic → clonic sequence).
 4. **Alert** (`src/alert_task.cpp`, `src/ble_link.cpp`, `src/status_led.cpp`).
 5. **Sleep** (`lib/synapsense_core/idle_policy.h`, `src/power_manager.cpp`).
@@ -166,16 +168,18 @@ recording is not interrupted by the power saving.
 
 Replay through the detector with the current thresholds. A window counts as
 evidence at score 60; three such windows give the warning, seven the alert.
-The power-saving change did not touch the detector; replaying the recordings
-again on 2026-12-07 gave the same results.
+Neither the power-saving change nor the sample-rate correction of 2026-12-10
+(see "Measured on the board") changed what the detector does: after the
+correction all 662 analysis windows of the recordings have the same state and
+score as before.
 
 | Recording | Length | Highest window score | Outcome |
 |---|---|---|---|
-| Resting, walking, jogging, eating, waving | 15–124 s each | 0 | no reaction |
-| Typing | 124 s | 12 | no reaction |
-| Tooth brushing | 124 s | 33 | no reaction |
-| Hand washing | 62 s | 44 | no reaction |
-| Clapping | 31 s | 45 | no reaction |
+| Resting, walking, jogging, eating, waving | 14–120 s each | 0 | no reaction |
+| Typing | 120 s | 12 | no reaction |
+| Tooth brushing | 120 s | 33 | no reaction |
+| Hand washing | 60 s | 44 | no reaction |
+| Clapping | 30 s | 45 | no reaction |
 | Gentle shaking (0.6–1.2 g, 80–140 dps in band) | 20 s | 100 | **alert** |
 | Medium shaking | 20 s | 100 | **alert** |
 | Vigorous shaking | 25 s | 100 | **alert** |
@@ -190,8 +194,10 @@ recordings showed why, and the thresholds were moved accordingly:
   its small amplitude, above all in rotation (at most 52 dps against 82 dps
   for the gentlest shake).
 - Clapping and hand washing are as large as a shake, but a quarter or more of
-  their movement is slow arm motion below the band (band ratio at most 0.73
-  against 0.90 or more for every shake).
+  their movement lies below the band (band ratio at most 0.73 against 0.90 or
+  more for every shake). For hand washing that part is slow arm motion; for
+  clapping it is the clap rhythm itself, at about 2.5 Hz just under the 2.6 Hz
+  limit.
 
 Serial console (115200 baud): `s` status (including a power line: automatic
 sleep on or off, USB present, time since the last movement), `R`/`r` raw
@@ -205,11 +211,19 @@ Measured on 2026-11-30 with the firmware as it was before power saving was
 added, and not repeated since. Only the memory figures are from the current
 build.
 
+The sensor runs about 4 % faster than its nominal 52 Hz. Until 2026-12-10 the
+firmware calculated with 52 Hz, so every frequency it reported was about 4 %
+too low and every duration 4 % too long. `kSampleRateHz` is now 53.9 Hz and the
+band limits were moved by the same factor (2.5–8 Hz became 2.6–8.3 Hz, 20 Hz
+became 20.7 Hz), which keeps them on the same FFT bins. Correcting the rate
+alone would have moved the lower limit under the clap rhythm, and the clapping
+recording would then raise an alert.
+
 | | |
 |---|---|
-| Sampling | 52 Hz nominal, 53.9 Hz measured (sensor tolerance); 0 missed samples, 0 I2C errors |
+| Sampling | 52 Hz nominal; 53.9 Hz in the status printout, 54.1 Hz by the board's clock in the recordings (sensor tolerance); 0 missed samples, 0 I2C errors |
 | Sampler thread | at most 0.53 ms per 19 ms sample period |
-| Feature extraction + classifier | 7.3 ms per 1.23 s window |
+| Feature extraction + classifier | 7.3 ms per 1.19 s window |
 | Alert thread | under 0.12 ms per 100 ms pass |
 | Time to alert | 7 s after the first suspicious window, which itself needs about 5 s of continuous shaking: roughly 10–12 s in total (three live recordings on 2026-11-30; replay with the current thresholds gives the same times) |
 | Live shake, current thresholds | warning, then alert 4.7 s later (9 s after the first suspicious window), end of event and "no movement" reported; every window scored 100 |
@@ -232,7 +246,14 @@ build.
   connected. Functionally harmless, but it costs battery life whenever the
   device is not in deep sleep, in particular all the time a phone is connected.
 - The battery reading has not been checked against a real battery.
+- The sample rate in the firmware (53.9 Hz) was measured on one board. The
+  sensor's real rate differs from unit to unit by a few percent, and all
+  frequencies, band limits and durations shift with it. On another board, read
+  the rate with the serial command `s`; after changing `kSampleRateHz` or a
+  band limit, replay the recordings with `tools/analyze.py`.
 - Rhythmic everyday activities in the same band (tooth brushing, clapping,
   hand washing) stayed below the warning stage in the recordings, but a more
   vigorous version could still reach it; holding still for a few seconds
-  cancels a warning before any alert is sent.
+  cancels a warning before any alert is sent. Clapping is rejected only
+  because its rhythm lies just below the band, so faster clapping is likely to
+  reach the warning.

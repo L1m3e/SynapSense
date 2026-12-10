@@ -145,7 +145,7 @@ void test_ring_returns_latest_window_oldest_first() {
 // ---------------------------------------------------------------------------
 namespace {
 
-// A 1 g, 4.06 Hz (bin 20) tone on `accelAxis` and a 200 dps tone on `gyroAxis`.
+// A 1 g tone in FFT bin 20 (4.2 Hz) on `accelAxis` and a 200 dps tone on `gyroAxis`.
 void fillTone(RawSample *window, int accelAxis, int gyroAxis) {
     for (size_t n = 0; n < config::kWindowSamples; n++) {
         const float s = sinf(2.0f * static_cast<float>(M_PI) * 20.0f * n / config::kWindowSamples);
@@ -170,8 +170,9 @@ void test_features_of_a_pure_tone() {
     TEST_ASSERT_TRUE(f.accelBandRatio > 0.95f);
     TEST_ASSERT_TRUE(f.gyroBandRatio > 0.95f);
     TEST_ASSERT_TRUE(f.rhythmicity > 0.95f);
-    TEST_ASSERT_FLOAT_WITHIN(0.11f, 4.06f, f.clonicPeakHz);
-    TEST_ASSERT_FLOAT_WITHIN(0.11f, 4.06f, f.gyroDominantHz);
+    const float toneHz = 20.0f * config::kBinHz;  // the tone sits in bin 20, whatever the sample rate
+    TEST_ASSERT_FLOAT_WITHIN(0.11f, toneHz, f.clonicPeakHz);
+    TEST_ASSERT_FLOAT_WITHIN(0.11f, toneHz, f.gyroDominantHz);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f, f.activeFraction);
     TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.414f, f.accelPeakToPeakG);  // |a| swings between 1 g and sqrt(2) g
     TEST_ASSERT_EQUAL_UINT16(0, f.saturatedSamples);
